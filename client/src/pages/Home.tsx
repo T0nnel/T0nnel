@@ -34,19 +34,25 @@ function BrandMark() {
   return <div className="brand-mark" aria-label="Tonnel mark"><span /><span /></div>;
 }
 
+async function hashPin(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function LockScreen({ onUnlock }: { onUnlock: () => void }) {
   const [pin, setPin] = useState("");
   const [hasPin, setHasPin] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [setupPin, setSetupPin] = useState("");
 
-  useEffect(() => setHasPin(Boolean(localStorage.getItem("tonnel-pin"))), []);
-  const submit = () => {
+  useEffect(() => setHasPin(Boolean(localStorage.getItem("tonnel-pin-hash"))), []);
+  const submit = async () => {
     if (hasPin) {
-      if (pin === localStorage.getItem("tonnel-pin")) onUnlock();
+      if (await hashPin(pin) === localStorage.getItem("tonnel-pin-hash")) onUnlock();
       else toast.error("That PIN doesn’t match. Try again.");
     } else if (setupPin.length >= 4) {
-      localStorage.setItem("tonnel-pin", setupPin);
+      localStorage.setItem("tonnel-pin-hash", await hashPin(setupPin));
       setHasPin(true);
       setShowSetup(false);
       toast.success("Your private workspace is ready.");
