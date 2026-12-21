@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { App as CapApp } from "@capacitor/app";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import {
   ArrowUpRight,
   Bell,
@@ -36,9 +39,20 @@ function BrandMark() {
 }
 
 async function hashPin(value: string) {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const bytes = new TextEncoder().encode(value);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+  // Deterministic fallback if WebCrypto subtle is unavailable
+  let h1 = 0xdeadbeef ^ value.length;
+  let h2 = 0x41c6ce57 ^ value.length;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
 }
 
 function LockScreen({ onUnlock }: { onUnlock: () => void }) {
@@ -124,11 +138,39 @@ function Home() {
   const [unlocked, setUnlocked] = useState(false);
   const [activeNav, setActiveNav] = useState("Home");
   const [activeMonth, setActiveMonth] = useState(0);
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() => localStorage.getItem("tonnel-dark-mode") === "1");
   const [menuOpen, setMenuOpen] = useState(false);
   const [activity, setActivity] = useState<string[]>([]);
   const [reminderOpen, setReminderOpen] = useState(false);
   const dateLabel = useMemo(() => new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(new Date()), []);
+
+  useEffect(() => {
+    localStorage.setItem("tonnel-dark-mode", dark ? "1" : "0");
+    if (!Capacitor.isNativePlatform()) return;
+    StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
+    StatusBar.setBackgroundColor({
+      color: dark ? "#000000" : unlocked ? "#f5f7f3" : "#e6eee8",
+    }).catch(() => {});
+  }, [dark, unlocked]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = CapApp.addListener("backButton", () => {
+      if (menuOpen) {
+        setMenuOpen(false);
+      } else if (reminderOpen) {
+        setReminderOpen(false);
+      } else if (unlocked && activeNav !== "Home") {
+        setActiveNav("Home");
+      } else {
+        CapApp.minimizeApp().catch(() => {});
+      }
+    });
+    return () => {
+      listener.then(handle => handle.remove()).catch(() => {});
+    };
+  }, [menuOpen, reminderOpen, unlocked, activeNav]);
+
   if (!unlocked) return <LockScreen onUnlock={() => setUnlocked(true)} />;
 
   const addAction = (label: string) => { setActivity(prev => [label, ...prev].slice(0, 3)); toast.success(label); };
@@ -146,7 +188,7 @@ function Home() {
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>2027</span><ChevronRight size={14} /><strong>{activeNav}</strong></div><div className="top-actions"><button className="search-button"><Search size={17} /><span>Search</span><kbd>⌘ K</kbd></button><button className="round-button" onClick={() => setReminderOpen(!reminderOpen)}><Bell size={17} />{reminderOpen && <span className="notification-pip" />}</button><button className="new-button" onClick={() => addAction("New intention started")}> <Plus size={16} /> <span>New</span></button></div></header>
       <div className="content-wrap">
         {activeNav !== "Home" ? <SectionPage activeNav={activeNav} onAction={addAction} /> : <>
-        <div className="welcome-row"><div><p className="eyebrow">{dateLabel} <span className="eyebrow-divider">/</span> Chapter one</p><h1>Good morning, <em>Tonnel.</em></h1><p className="page-subtitle">A clear year is built one month at a time.</p></div><button className="quiet-button" onClick={() => addAction("Workspace locked for privacy") }><LockKeyhole size={15} /> Lock workspace</button></div>
+        <div className="welcome-row"><div><p className="eyebrow">{dateLabel} <span className="eyebrow-divider">/</span> Chapter one</p><h1>Good morning, <em>Tonnel.</em></h1><p className="page-subtitle">A clear year is built one month at a time.</p></div><button className="quiet-button" onClick={() => { setUnlocked(false); toast.success("Workspace locked for privacy"); }}><LockKeyhole size={15} /> Lock workspace</button></div>
         <section className="hero-panel"><div className="hero-copy"><p className="eyebrow light">Your 2027 in focus</p><h2>Make the next<br /><em>move visible.</em></h2><p>Set a direction, then give it a place in your month. Your dashboard will grow with you.</p><button className="hero-button" onClick={() => addAction("Let's set your first intention")}>Set an intention <ArrowUpRight size={16} /></button></div><div className="hero-graphic"><div className="hero-ring ring-a" /><div className="hero-ring ring-b" /><div className="hero-ring ring-c" /><div className="hero-center"><span>0%</span><small>yearly progress</small></div><div className="hero-spark spark-a" /><div className="hero-spark spark-b" /></div><div className="hero-foot"><span><span className="pulse-dot" /> Workspace is fresh</span><span>Start with one small thing</span></div></section>
         <div className="section-heading"><div><p className="eyebrow">The overview</p><h2>Start with the big picture</h2></div><button className="link-button" onClick={() => nav("Annual report")}>View annual report <ArrowUpRight size={15} /></button></div>
         <div className="metric-grid"><div className="metric-card featured"><div className="metric-label"><span className="metric-icon green"><Target size={15} /></span>Yearly progress</div><strong>0<span>%</span></strong><div className="metric-progress"><i style={{ width: "0%" }} /></div><small>Nothing tracked yet <span>·</span> 2027</small></div><div className="metric-card"><div className="metric-label"><span className="metric-icon"><CircleDollarSign size={15} /></span>Financial goals</div><strong>0</strong><small>Ready when you are</small><button className="card-arrow" onClick={() => nav("Finances")}><ArrowUpRight size={15} /></button></div><div className="metric-card"><div className="metric-label"><span className="metric-icon"><UserRound size={15} /></span>Personal goals</div><strong>0</strong><small>Your ambitions, collected</small><button className="card-arrow" onClick={() => nav("Personal goals")}><ArrowUpRight size={15} /></button></div><div className="metric-card"><div className="metric-label"><span className="metric-icon"><Check size={15} /></span>Completed</div><strong>0</strong><small>Small wins count too</small><button className="card-arrow" onClick={() => nav("Annual report")}><ArrowUpRight size={15} /></button></div></div>
