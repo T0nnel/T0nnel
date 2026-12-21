@@ -28,19 +28,23 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  type ActivityItem,
-  type EntryKind,
-  type TonnelEntry,
-  createEntryId,
+  MONTHS_FULL,
+  MONTHS_SHORT,
+  type PersonalGoal,
+  type ReminderItem,
+  type TonnelData,
+  computeMasterSummary,
+  createId,
+  createInitialData,
+  formatMoney,
   formatRelativeTime,
-  loadActivity,
-  loadEntries,
-  saveActivity,
-  saveEntries,
+  loadTonnelData,
+  saveTonnelData,
 } from "@/lib/tonnelStore";
+import { GoalEditorModal, PersonalGoalsView } from "@/components/PersonalGoalsView";
+import { FinancesView } from "@/components/FinancesView";
+import { AnnualReportView, MonthlyPlanView } from "@/components/AnnualAndMonthlyView";
 
-const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DEFAULT_PIN = "2016";
 
 type IconType = typeof Grid2X2;
@@ -120,393 +124,150 @@ function NavItem({ icon: Icon, label, active, onClick }: { icon: IconType; label
   return <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}><Icon size={18} strokeWidth={active ? 2.2 : 1.8} /><span>{label}</span>{active && <span className="nav-active-line" />}</button>;
 }
 
-function EntryList({
-  items,
-  onToggle,
-  onDelete,
-}: {
-  items: TonnelEntry[];
-  onToggle: (id: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  return (
-    <div className="entry-list">
-      {items.map(item => (
-        <div className={`entry-row ${item.completed ? "done" : ""}`} key={item.id}>
-          <button
-            className={`entry-check ${item.completed ? "checked" : ""}`}
-            onClick={() => onToggle(item.id)}
-            aria-label={item.completed ? "Mark incomplete" : "Mark complete"}
-          >
-            {item.completed && <Check size={12} />}
-          </button>
-          <div className="entry-meta">
-            <strong>{item.title}</strong>
-            <small>
-              {item.category} · {months[item.monthIndex]}
-              {item.amount ? ` · ${item.amount}` : ""}
-            </small>
-          </div>
-          <button className="entry-delete" onClick={() => onDelete(item.id)} aria-label="Delete entry">
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ModuleCard({
-  type,
-  icon: Icon,
-  title,
-  text,
-  action,
-  items,
-  onAdd,
-  onOpenSection,
-  onToggle,
-  onDelete,
-}: {
-  type: string;
-  icon: IconType;
-  title: string;
-  text: string;
-  action: string;
-  items: TonnelEntry[];
-  onAdd: () => void;
-  onOpenSection: () => void;
-  onToggle: (id: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  return <section className={`module-card ${type}`}>
-    <div className="module-head">
-      <div className="module-icon"><Icon size={18} /></div>
-      <div><p className="eyebrow">{type}</p><h3>{title}</h3></div>
-      <button className="icon-button" onClick={onOpenSection} aria-label={`Open ${type}`}><ArrowUpRight size={17} /></button>
-    </div>
-    {items.length === 0 ? (
-      <div className="empty-module">
-        <div className="empty-orbit"><Icon size={23} /></div>
-        <p>{text}</p>
-        <button className="outline-button" onClick={onAdd}><Plus size={15} /> {action}</button>
-      </div>
-    ) : (
-      <div className="module-filled">
-        <EntryList items={items.slice(0, 4)} onToggle={onToggle} onDelete={onDelete} />
-        <div className="module-filled-foot">
-          <button className="outline-button" onClick={onAdd}><Plus size={14} /> {action}</button>
-          {items.length > 4 && <button className="link-button" onClick={onOpenSection}>View all ({items.length})</button>}
-        </div>
-      </div>
-    )}
-  </section>;
-}
-
-const sectionMeta: Record<string, { icon: IconType; eyebrow: string; title: string; intro: string; empty: string; cta: string; defaultKind: EntryKind }> = {
-  Finances: { icon: WalletCards, eyebrow: "Money & business", title: "Financial clarity, one month at a time.", intro: "Separate projected plans from actual movement, then see the difference clearly.", empty: "Your financial workspace is ready for its first record.", cta: "Add financial record", defaultKind: "financial" },
-  "Personal goals": { icon: Target, eyebrow: "Ambition & growth", title: "Give your ambitions a place to land.", intro: "Collect the goals, action steps, habits, and milestones that make 2027 yours.", empty: "Your personal goals will appear here as you define them.", cta: "Add personal goal", defaultKind: "personal" },
-  "Monthly plan": { icon: CalendarDays, eyebrow: "12 chapters", title: "A clear year is built one month at a time.", intro: "Plan money, goals, habits, and reflections together without losing the thread.", empty: "January is ready for your first monthly intention.", cta: "Plan this month", defaultKind: "personal" },
-  "Annual report": { icon: TrendingUp, eyebrow: "Year in review", title: "See what the year became.", intro: "Your annual view will connect the plans you made with the progress you actually achieved.", empty: "Your annual report will grow as you track the year.", cta: "Start tracking", defaultKind: "personal" },
-  Reminders: { icon: Bell, eyebrow: "Gentle nudges", title: "Keep what matters close.", intro: "Deadlines, contributions, milestones, and personal commitments in one calm place.", empty: "No reminders have been added yet.", cta: "Add reminder", defaultKind: "reminder" },
-  Settings: { icon: Settings2, eyebrow: "Workspace", title: "Make TONNEL feel like yours.", intro: "Privacy, appearance, and the small details that keep your system working for you.", empty: "Your workspace is private and protected.", cta: "Review settings", defaultKind: "personal" },
-};
-
-function SectionPage({
-  activeNav,
-  entries,
-  activeMonth,
-  onSelectMonth,
-  onOpenModal,
-  onToggleEntry,
-  onDeleteEntry,
-  onSettingsAction,
-}: {
-  activeNav: string;
-  entries: TonnelEntry[];
-  activeMonth: number;
-  onSelectMonth: (index: number) => void;
-  onOpenModal: (kind: EntryKind, category?: string) => void;
-  onToggleEntry: (id: string) => void;
-  onDeleteEntry: (id: string) => void;
-  onSettingsAction: (action: string) => void;
-}) {
-  const meta = sectionMeta[activeNav] ?? sectionMeta["Personal goals"];
-  const Icon = meta.icon;
-  const actions =
-    activeNav === "Finances"
-      ? ["Income", "Expenses", "Savings", "Investments", "Business portfolio", "Financial calculators"]
-      : activeNav === "Personal goals"
-        ? ["All goals", "Habits", "Tasks", "Categories"]
-        : activeNav === "Monthly plan"
-          ? monthNames
-          : activeNav === "Settings"
-            ? ["PIN & privacy", "Appearance", "Workspace profile", "Data export"]
-            : [meta.cta, "View overview", "Archive completed"];
-
-  const filteredEntries = useMemo(() => {
-    if (activeNav === "Finances") return entries.filter(e => e.kind === "financial");
-    if (activeNav === "Personal goals") return entries.filter(e => e.kind === "personal");
-    if (activeNav === "Reminders") return entries.filter(e => e.kind === "reminder");
-    if (activeNav === "Monthly plan") return entries.filter(e => e.monthIndex === activeMonth);
-    return entries;
-  }, [activeNav, entries, activeMonth]);
-
-  const handleTileClick = (action: string) => {
-    if (activeNav === "Finances") {
-      onOpenModal("financial", action);
-    } else if (activeNav === "Personal goals") {
-      onOpenModal("personal", action === "All goals" ? "Goal" : action);
-    } else if (activeNav === "Monthly plan") {
-      const idx = monthNames.indexOf(action);
-      if (idx >= 0) onSelectMonth(idx);
-    } else if (activeNav === "Settings") {
-      onSettingsAction(action);
-    } else {
-      onOpenModal(meta.defaultKind);
-    }
-  };
-
-  return <div className="section-view">
-    <div className="section-page-intro">
-      <div><p className="eyebrow">{meta.eyebrow}</p><h1>{meta.title}</h1><p className="page-subtitle section-intro-copy">{meta.intro}</p></div>
-      <button
-        className="primary-button"
-        onClick={() => activeNav === "Settings" ? onSettingsAction("PIN & privacy") : onOpenModal(meta.defaultKind)}
-      >
-        <Plus size={16} /> {meta.cta}
-      </button>
-    </div>
-    <section className="section-page-banner">
-      <div className="section-banner-mark"><Icon size={23} /></div>
-      <div>
-        <p className="eyebrow light">{filteredEntries.length === 0 ? "A fresh workspace" : "Active workspace"}</p>
-        <h2>{filteredEntries.length === 0 ? meta.empty : `${filteredEntries.length} ${filteredEntries.length === 1 ? "entry" : "entries"} tracked${activeNav === "Monthly plan" ? ` in ${monthNames[activeMonth]}` : ""}.`}</h2>
-        <p>{filteredEntries.length === 0 ? "Nothing is prefilled. Start with one real thing and let the system grow around you." : "Tap any item below to update progress or refine your plan."}</p>
-      </div>
-      <div className="section-banner-stat"><strong>{filteredEntries.length}</strong><span>tracked</span></div>
-    </section>
-    <div className="section-page-columns">
-      <section className="section-list-card">
-        <div className="card-heading"><div><p className="eyebrow">Explore this space</p><h3>What would you like to work on?</h3></div><Sparkles size={18} color="var(--emerald)" /></div>
-        <div className="action-grid">
-          {actions.map(action => (
-            <button
-              key={action}
-              className={`action-tile ${activeNav === "Monthly plan" && monthNames[activeMonth] === action ? "selected" : ""}`}
-              onClick={() => handleTileClick(action)}
-            >
-              <span>{action}</span>
-              <ArrowUpRight size={15} />
-            </button>
-          ))}
-        </div>
-      </section>
-      <section className="section-list-card focus-card">
-        <div className="card-heading"><div><p className="eyebrow">Your next move</p><h3>{filteredEntries.length === 0 ? "Start small, stay consistent." : "Tracked items"}</h3></div><Leaf size={18} color="var(--emerald)" /></div>
-        {filteredEntries.length === 0 ? (
-          <div className="focus-empty">
-            <div className="focus-ring"><Icon size={22} /></div>
-            <p>{activeNav === "Settings" ? "Choose an appearance or privacy preference to make the workspace feel right." : "Your first entry will appear here with a clear next step and a place in your year."}</p>
-            <button
-              className="outline-button"
-              onClick={() => activeNav === "Settings" ? onSettingsAction("Appearance") : onOpenModal(meta.defaultKind)}
-            >
-              <Plus size={15} /> {meta.cta}
-            </button>
-          </div>
-        ) : (
-          <div className="section-entries-wrap">
-            <EntryList items={filteredEntries} onToggle={onToggleEntry} onDelete={onDeleteEntry} />
-          </div>
-        )}
-      </section>
-    </div>
-  </div>;
-}
-
-function EntryModal({
-  kind,
-  initialCategory,
-  initialMonth,
-  onClose,
-  onSave,
-}: {
-  kind: EntryKind;
-  initialCategory?: string;
-  initialMonth: number;
-  onClose: () => void;
-  onSave: (entry: Omit<TonnelEntry, "id" | "completed" | "createdAt">) => void;
-}) {
-  const defaultCategories: Record<EntryKind, string[]> = {
-    financial: ["Savings", "Income", "Expenses", "Investments", "Business"],
-    personal: ["Goal", "Habit", "Milestone", "Health", "Learning"],
-    reminder: ["Deadline", "Contribution", "Check-in", "Personal"],
-  };
-  const [entryKind, setEntryKind] = useState<EntryKind>(kind);
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(initialCategory || defaultCategories[kind][0]);
-  const [amount, setAmount] = useState("");
-  const [monthIndex, setMonthIndex] = useState(initialMonth);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) {
-      toast.error("Please enter a short title.");
-      return;
-    }
-    onSave({
-      kind: entryKind,
-      title: title.trim(),
-      category: category.trim() || defaultCategories[entryKind][0],
-      amount: amount.trim() || undefined,
-      monthIndex,
-    });
-  };
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="modal-head">
-          <div>
-            <p className="eyebrow">New entry</p>
-            <h3>Make the next move visible</h3>
-          </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close modal"><X size={16} /></button>
-        </div>
-        <form onSubmit={handleSubmit} className="modal-form">
-          <div className="kind-tabs">
-            {(["financial", "personal", "reminder"] as EntryKind[]).map(k => (
-              <button
-                type="button"
-                key={k}
-                className={`kind-tab ${entryKind === k ? "active" : ""}`}
-                onClick={() => {
-                  setEntryKind(k);
-                  setCategory(defaultCategories[k][0]);
-                }}
-              >
-                {k === "financial" ? "Financial" : k === "personal" ? "Personal goal" : "Reminder"}
-              </button>
-            ))}
-          </div>
-          <label className="field-label" htmlFor="entry-title">Title</label>
-          <input
-            autoFocus
-            id="entry-title"
-            className="modal-input"
-            placeholder={entryKind === "financial" ? "e.g., Emergency reserve target" : entryKind === "reminder" ? "e.g., Monthly savings transfer" : "e.g., Run 3x every week"}
-            value={title}
-            onChange={e => setTitle(e.target.value)}
-          />
-          <div className="modal-row">
-            <div>
-              <label className="field-label" htmlFor="entry-category">Category</label>
-              <select
-                id="entry-category"
-                className="modal-input"
-                value={category}
-                onChange={e => setCategory(e.target.value)}
-              >
-                {defaultCategories[entryKind].map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="entry-month">Month</label>
-              <select
-                id="entry-month"
-                className="modal-input"
-                value={monthIndex}
-                onChange={e => setMonthIndex(Number(e.target.value))}
-              >
-                {monthNames.map((m, i) => <option key={m} value={i}>{m}</option>)}
-              </select>
-            </div>
-          </div>
-          {entryKind === "financial" && (
-            <>
-              <label className="field-label" htmlFor="entry-amount">Amount / target (optional)</label>
-              <input
-                id="entry-amount"
-                className="modal-input"
-                placeholder="e.g., $1,200 or KES 50,000"
-                value={amount}
-                onChange={e => setAmount(e.target.value)}
-              />
-            </>
-          )}
-          <div className="modal-actions">
-            <button type="button" className="outline-button" onClick={onClose}>Cancel</button>
-            <button type="submit" className="primary-button">Save entry <Check size={15} /></button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
 function SearchModal({
-  entries,
+  data,
   onClose,
   onNavigate,
 }: {
-  entries: TonnelEntry[];
+  data: TonnelData;
   onClose: () => void;
   onNavigate: (nav: string, monthIndex?: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const sections = ["Home", "Finances", "Personal goals", "Monthly plan", "Annual report", "Reminders", "Settings"];
-  const matchingEntries = q
-    ? entries.filter(e => e.title.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
-    : entries.slice(0, 5);
   const matchingSections = sections.filter(s => !q || s.toLowerCase().includes(q));
+  const matchingGoals = data.personalGoals.filter(g => !q || g.title.toLowerCase().includes(q) || g.category.toLowerCase().includes(q)).slice(0, 5);
+  const matchingBiz = data.businesses.filter(b => !q || b.name.toLowerCase().includes(q) || b.subtitle.toLowerCase().includes(q));
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="modal-head">
           <div><p className="eyebrow">Quick jump</p><h3>Search workspace</h3></div>
-          <button className="icon-button" onClick={onClose} aria-label="Close search"><X size={16} /></button>
+          <button className="icon-button" onClick={onClose}><X size={16} /></button>
         </div>
-        <input
-          autoFocus
-          className="modal-input"
-          placeholder="Search goals, finances, reminders, or sections..."
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-        />
+        <input autoFocus className="modal-input" placeholder="Search goals, businesses, or sections..." value={query} onChange={e => setQuery(e.target.value)} />
         <div className="search-results">
           {matchingSections.length > 0 && (
             <div className="search-group">
               <p className="eyebrow">Sections</p>
               {matchingSections.map(s => (
                 <button key={s} className="search-row" onClick={() => { onNavigate(s); onClose(); }}>
-                  <span>{s}</span>
-                  <ArrowUpRight size={14} />
+                  <span>{s}</span><ArrowUpRight size={14} />
                 </button>
               ))}
             </div>
           )}
-          {matchingEntries.length > 0 && (
+          {matchingBiz.length > 0 && (
             <div className="search-group">
-              <p className="eyebrow">Entries</p>
-              {matchingEntries.map(item => (
-                <button
-                  key={item.id}
-                  className="search-row"
-                  onClick={() => {
-                    onNavigate(item.kind === "financial" ? "Finances" : item.kind === "reminder" ? "Reminders" : "Personal goals", item.monthIndex);
-                    onClose();
-                  }}
-                >
-                  <span>{item.title} <small>({months[item.monthIndex]})</small></span>
-                  <ArrowUpRight size={14} />
+              <p className="eyebrow">Businesses</p>
+              {matchingBiz.map(b => (
+                <button key={b.id} className="search-row" onClick={() => { onNavigate("Finances"); onClose(); }}>
+                  <span>{b.name} <small>({b.subtitle})</small></span><ArrowUpRight size={14} />
+                </button>
+              ))}
+            </div>
+          )}
+          {matchingGoals.length > 0 && (
+            <div className="search-group">
+              <p className="eyebrow">Personal Goals</p>
+              {matchingGoals.map(g => (
+                <button key={g.id} className="search-row" onClick={() => { onNavigate("Personal goals", g.monthIndex ?? undefined); onClose(); }}>
+                  <span>{g.title} <small>({g.status})</small></span><ArrowUpRight size={14} />
                 </button>
               ))}
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function RemindersSection({
+  reminders,
+  onAdd,
+  onToggle,
+  onDelete,
+}: {
+  reminders: ReminderItem[];
+  onAdd: (title: string, date: string, category: string) => void;
+  onToggle: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("2027-01-15");
+  const [category, setCategory] = useState("Personal");
+
+  return (
+    <div className="section-view">
+      <div className="section-page-intro">
+        <div>
+          <p className="eyebrow">Gentle nudges · 2027</p>
+          <h1>Keep what matters close.</h1>
+          <p className="page-subtitle section-intro-copy">Deadlines, contributions, milestones, and personal commitments in one calm place.</p>
+        </div>
+      </div>
+      <div className="section-list-card">
+        <form className="habit-add-form" onSubmit={e => {
+          e.preventDefault();
+          if (!title.trim()) return;
+          onAdd(title.trim(), date, category);
+          setTitle("");
+        }}>
+          <input className="modal-input" placeholder="Reminder title..." value={title} onChange={e => setTitle(e.target.value)} />
+          <input type="date" className="modal-input" style={{ maxWidth: 160 }} value={date} onChange={e => setDate(e.target.value)} />
+          <input className="modal-input" style={{ maxWidth: 140 }} value={category} onChange={e => setCategory(e.target.value)} placeholder="Category" />
+          <button type="submit" className="primary-button"><Plus size={15} /> Add</button>
+        </form>
+        {reminders.length === 0 ? (
+          <div className="activity-empty" style={{ marginTop: 20 }}><span>No reminders have been added yet.</span></div>
+        ) : (
+          <div className="entry-list" style={{ marginTop: 14 }}>
+            {reminders.map(r => (
+              <div key={r.id} className={`entry-row ${r.completed ? "done" : ""}`}>
+                <button className={`entry-check ${r.completed ? "checked" : ""}`} onClick={() => onToggle(r.id)}>
+                  {r.completed && <Check size={12} />}
+                </button>
+                <div className="entry-meta"><strong>{r.title}</strong><small>{r.category} · {r.date}</small></div>
+                <button className="entry-delete" onClick={() => onDelete(r.id)}><Trash2 size={14} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SettingsSection({
+  dark,
+  onToggleDark,
+  onLock,
+  onExportJson,
+  onResetAll,
+}: {
+  dark: boolean;
+  onToggleDark: () => void;
+  onLock: () => void;
+  onExportJson: () => void;
+  onResetAll: () => void;
+}) {
+  return (
+    <div className="section-view">
+      <div className="section-page-intro">
+        <div>
+          <p className="eyebrow">Workspace · Security</p>
+          <h1>Make TONNEL feel like yours.</h1>
+          <p className="page-subtitle section-intro-copy">Privacy, appearance, and backups for your 2027 command centre.</p>
+        </div>
+      </div>
+      <div className="action-grid">
+        <button className="action-tile" onClick={onLock}><span>PIN & Lock Workspace</span><LockKeyhole size={15} /></button>
+        <button className="action-tile" onClick={onToggleDark}><span>Appearance: {dark ? "Dark mode" : "Light mode"}</span>{dark ? <Sun size={15} /> : <Moon size={15} />}</button>
+        <button className="action-tile" onClick={onExportJson}><span>Export Full Backup (JSON)</span><ArrowUpRight size={15} /></button>
+        <button className="action-tile" onClick={onResetAll}><span>Reset to Clean 2027 Defaults</span><Trash2 size={15} /></button>
       </div>
     </div>
   );
@@ -518,20 +279,14 @@ function Home() {
   const [activeMonth, setActiveMonth] = useState(0);
   const [dark, setDark] = useState(() => localStorage.getItem("tonnel-dark-mode") === "1");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [entries, setEntries] = useState<TonnelEntry[]>(() => loadEntries());
-  const [activity, setActivity] = useState<ActivityItem[]>(() => loadActivity());
-  const [reminderOpen, setReminderOpen] = useState(false);
-  const [modalState, setModalState] = useState<{ kind: EntryKind; category?: string } | null>(null);
+  const [data, setData] = useState<TonnelData>(() => loadTonnelData());
+  const [editingGoal, setEditingGoal] = useState<PersonalGoal | null | undefined>(undefined);
   const [searchOpen, setSearchOpen] = useState(false);
   const dateLabel = useMemo(() => new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(new Date()), []);
 
   useEffect(() => {
-    saveEntries(entries);
-  }, [entries]);
-
-  useEffect(() => {
-    saveActivity(activity);
-  }, [activity]);
+    saveTonnelData(data);
+  }, [data]);
 
   useEffect(() => {
     localStorage.setItem("tonnel-dark-mode", dark ? "1" : "0");
@@ -556,85 +311,24 @@ function Home() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listener = CapApp.addListener("backButton", () => {
-      if (modalState) {
-        setModalState(null);
-      } else if (searchOpen) {
-        setSearchOpen(false);
-      } else if (menuOpen) {
-        setMenuOpen(false);
-      } else if (reminderOpen) {
-        setReminderOpen(false);
-      } else if (unlocked && activeNav !== "Home") {
-        setActiveNav("Home");
-      } else {
-        CapApp.minimizeApp().catch(() => {});
-      }
+      if (editingGoal !== undefined) setEditingGoal(undefined);
+      else if (searchOpen) setSearchOpen(false);
+      else if (menuOpen) setMenuOpen(false);
+      else if (unlocked && activeNav !== "Home") setActiveNav("Home");
+      else CapApp.minimizeApp().catch(() => {});
     });
     return () => {
       listener.then(handle => handle.remove()).catch(() => {});
     };
-  }, [modalState, searchOpen, menuOpen, reminderOpen, unlocked, activeNav]);
+  }, [editingGoal, searchOpen, menuOpen, unlocked, activeNav]);
 
   if (!unlocked) return <LockScreen onUnlock={() => setUnlocked(true)} />;
 
-  const pushActivity = (label: string) => {
-    setActivity(prev => [{ id: createEntryId(), label, createdAt: new Date().toISOString() }, ...prev].slice(0, 6));
-  };
-
-  const handleAddEntry = (draft: Omit<TonnelEntry, "id" | "completed" | "createdAt">) => {
-    const next: TonnelEntry = {
-      ...draft,
-      id: createEntryId(),
-      completed: false,
-      createdAt: new Date().toISOString(),
-    };
-    setEntries(prev => [next, ...prev]);
-    setModalState(null);
-    pushActivity(`Added "${next.title}"`);
-    toast.success(`${next.title} saved.`);
-  };
-
-  const handleToggleEntry = (id: string) => {
-    setEntries(prev =>
-      prev.map(item => {
-        if (item.id !== id) return item;
-        const completed = !item.completed;
-        pushActivity(`${completed ? "Completed" : "Reopened"} "${item.title}"`);
-        return { ...item, completed };
-      })
-    );
-  };
-
-  const handleDeleteEntry = (id: string) => {
-    const target = entries.find(e => e.id === id);
-    setEntries(prev => prev.filter(e => e.id !== id));
-    if (target) {
-      pushActivity(`Removed "${target.title}"`);
-      toast.success("Entry removed.");
-    }
-  };
-
-  const handleSettingsAction = (action: string) => {
-    if (action === "Appearance") {
-      setDark(prev => !prev);
-      toast.success(`Switched to ${!dark ? "dark" : "light"} mode.`);
-    } else if (action === "PIN & privacy") {
-      setUnlocked(false);
-      toast.info("Use Reset PIN on the lock screen to update your PIN.");
-    } else if (action === "Data export") {
-      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), entries, activity }, null, 2);
-      const blob = new Blob([payload], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "tonnel-2027-backup.json";
-      a.click();
-      URL.revokeObjectURL(url);
-      pushActivity("Exported workspace backup");
-      toast.success("Backup downloaded.");
-    } else {
-      toast.success(`${action} ready.`);
-    }
+  const logActivity = (label: string) => {
+    setData(prev => ({
+      ...prev,
+      activity: [{ id: createId(), label, createdAt: new Date().toISOString() }, ...prev.activity].slice(0, 12),
+    }));
   };
 
   const nav = (label: string, monthIdx?: number) => {
@@ -643,14 +337,56 @@ function Home() {
     setMenuOpen(false);
   };
 
-  const financialEntries = entries.filter(e => e.kind === "financial");
-  const personalEntries = entries.filter(e => e.kind === "personal");
-  const reminderEntries = entries.filter(e => e.kind === "reminder");
-  const completedCount = entries.filter(e => e.completed).length;
-  const progressPct = entries.length === 0 ? 0 : Math.round((completedCount / entries.length) * 100);
+  const handleSaveGoal = (goal: PersonalGoal) => {
+    setData(prev => {
+      const exists = prev.personalGoals.some(g => g.id === goal.id);
+      return {
+        ...prev,
+        personalGoals: exists
+          ? prev.personalGoals.map(g => (g.id === goal.id ? goal : g))
+          : [goal, ...prev.personalGoals],
+      };
+    });
+    logActivity(`Saved goal "${goal.title}"`);
+    toast.success("Goal saved.");
+  };
 
-  const monthFinancial = financialEntries.filter(e => e.monthIndex === activeMonth);
-  const monthPersonal = personalEntries.filter(e => e.monthIndex === activeMonth);
+  const handleToggleGoalComplete = (id: string) => {
+    setData(prev => ({
+      ...prev,
+      personalGoals: prev.personalGoals.map(g => {
+        if (g.id !== id) return g;
+        const nextDone = g.status !== "Completed";
+        logActivity(`${nextDone ? "Completed" : "Reopened"} "${g.title}"`);
+        return {
+          ...g,
+          status: nextDone ? "Completed" : "In progress",
+          progress: nextDone ? 100 : g.progress === 100 ? 50 : g.progress,
+          completionDate: nextDone ? new Date().toISOString().slice(0, 10) : "",
+        };
+      }),
+    }));
+  };
+
+  const handleDeleteGoal = (id: string) => {
+    setData(prev => ({
+      ...prev,
+      personalGoals: prev.personalGoals.filter(g => g.id !== id),
+    }));
+    toast.success("Goal removed.");
+  };
+
+  const master = computeMasterSummary(data.transactions);
+  const completedGoals = data.personalGoals.filter(g => g.status === "Completed").length;
+  const totalGoals = data.personalGoals.length;
+  const overallProgress = totalGoals === 0 ? 0 : Math.round(data.personalGoals.reduce((acc, g) => acc + (g.status === "Completed" ? 100 : g.progress), 0) / totalGoals);
+
+  const monthGoals = data.personalGoals.filter(g => {
+    if (g.ongoing) return true;
+    if (g.monthIndex === null) return false;
+    if (typeof g.endMonthIndex === "number") return activeMonth >= g.monthIndex && activeMonth <= g.endMonthIndex;
+    return g.monthIndex === activeMonth;
+  });
 
   return <div className={dark ? "app-shell dark-shell" : "app-shell"}>
     <aside className={`sidebar ${menuOpen ? "mobile-open" : ""}`}>
@@ -667,21 +403,106 @@ function Home() {
         <div className="breadcrumbs"><span>2027</span><ChevronRight size={14} /><strong>{activeNav}</strong></div>
         <div className="top-actions">
           <button className="search-button" onClick={() => setSearchOpen(true)}><Search size={17} /><span>Search</span><kbd>⌘ K</kbd></button>
-          <button className="round-button" onClick={() => { setReminderOpen(!reminderOpen); nav("Reminders"); }}><Bell size={17} />{(reminderOpen || reminderEntries.some(r => !r.completed)) && <span className="notification-pip" />}</button>
-          <button className="new-button" onClick={() => setModalState({ kind: "personal" })}><Plus size={16} /> <span>New</span></button>
+          <button className="round-button" onClick={() => nav("Reminders")}><Bell size={17} />{data.reminders.some(r => !r.completed) && <span className="notification-pip" />}</button>
+          <button className="new-button" onClick={() => setEditingGoal(null)}><Plus size={16} /> <span>New</span></button>
         </div>
       </header>
       <div className="content-wrap">
-        {activeNav !== "Home" ? (
-          <SectionPage
-            activeNav={activeNav}
-            entries={entries}
+        {activeNav === "Personal goals" ? (
+          <PersonalGoalsView
+            goals={data.personalGoals}
+            habits={data.habits}
+            reflections={data.reflections}
+            selectedMonth={activeMonth}
+            onSelectMonth={setActiveMonth}
+            onSaveGoal={handleSaveGoal}
+            onDeleteGoal={handleDeleteGoal}
+            onToggleGoalComplete={handleToggleGoalComplete}
+            onAddHabit={(title, frequency) => {
+              setData(prev => ({
+                ...prev,
+                habits: [{ id: createId(), title, frequency, completedDates: [], createdAt: new Date().toISOString() }, ...prev.habits],
+              }));
+              logActivity(`Added habit "${title}"`);
+            }}
+            onToggleHabitToday={id => {
+              const today = new Date().toISOString().slice(0, 10);
+              setData(prev => ({
+                ...prev,
+                habits: prev.habits.map(h => {
+                  if (h.id !== id) return h;
+                  const exists = h.completedDates.includes(today);
+                  return { ...h, completedDates: exists ? h.completedDates.filter(d => d !== today) : [...h.completedDates, today] };
+                }),
+              }));
+            }}
+            onDeleteHabit={id => setData(prev => ({ ...prev, habits: prev.habits.filter(h => h.id !== id) }))}
+            onSaveReflection={(monthIndex, personalNotes) => {
+              setData(prev => ({
+                ...prev,
+                reflections: prev.reflections.map(r => (r.monthIndex === monthIndex ? { ...r, personalNotes } : r)),
+              }));
+            }}
+          />
+        ) : activeNav === "Finances" ? (
+          <FinancesView data={data} onUpdateData={setData} onLogActivity={logActivity} />
+        ) : activeNav === "Monthly plan" ? (
+          <MonthlyPlanView
+            data={data}
             activeMonth={activeMonth}
             onSelectMonth={setActiveMonth}
-            onOpenModal={(kind, category) => setModalState({ kind, category })}
-            onToggleEntry={handleToggleEntry}
-            onDeleteEntry={handleDeleteEntry}
-            onSettingsAction={handleSettingsAction}
+            onToggleGoal={handleToggleGoalComplete}
+            onCarryForward={(goalId, toMonth) => {
+              setData(prev => ({
+                ...prev,
+                personalGoals: prev.personalGoals.map(g => (g.id === goalId ? { ...g, monthIndex: toMonth } : g)),
+              }));
+              toast.success(`Carried forward to ${MONTHS_FULL[toMonth]}.`);
+            }}
+            onSaveReview={(monthIndex, plannedVsActual) => {
+              setData(prev => ({
+                ...prev,
+                reflections: prev.reflections.map(r => (r.monthIndex === monthIndex ? { ...r, plannedVsActual } : r)),
+              }));
+            }}
+          />
+        ) : activeNav === "Annual report" ? (
+          <AnnualReportView data={data} />
+        ) : activeNav === "Reminders" ? (
+          <RemindersSection
+            reminders={data.reminders}
+            onAdd={(title, date, category) => {
+              const monthIndex = Number(date.slice(5, 7)) - 1;
+              setData(prev => ({
+                ...prev,
+                reminders: [{ id: createId(), title, date, monthIndex: Number.isFinite(monthIndex) ? monthIndex : null, category, completed: false }, ...prev.reminders],
+              }));
+              logActivity(`Added reminder "${title}"`);
+            }}
+            onToggle={id => setData(prev => ({ ...prev, reminders: prev.reminders.map(r => (r.id === id ? { ...r, completed: !r.completed } : r)) }))}
+            onDelete={id => setData(prev => ({ ...prev, reminders: prev.reminders.filter(r => r.id !== id) }))}
+          />
+        ) : activeNav === "Settings" ? (
+          <SettingsSection
+            dark={dark}
+            onToggleDark={() => setDark(d => !d)}
+            onLock={() => { setUnlocked(false); toast.success("Workspace locked."); }}
+            onExportJson={() => {
+              const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = "tonnel-2027-backup.json";
+              a.click();
+              URL.revokeObjectURL(url);
+              toast.success("Backup downloaded.");
+            }}
+            onResetAll={() => {
+              if (confirm("Reset all custom entries back to the 2027 starting goals and 5 blank businesses?")) {
+                setData(createInitialData());
+                toast.success("Workspace reset to clean 2027 defaults.");
+              }
+            }}
           />
         ) : <>
         <div className="welcome-row">
@@ -693,95 +514,77 @@ function Home() {
             <p className="eyebrow light">Your 2027 in focus</p>
             <h2>Make the next<br /><em>move visible.</em></h2>
             <p>Set a direction, then give it a place in your month. Your dashboard will grow with you.</p>
-            <button className="hero-button" onClick={() => setModalState({ kind: "personal" })}>Set an intention <ArrowUpRight size={16} /></button>
+            <button className="hero-button" onClick={() => nav("Personal goals")}>Explore 2027 goals <ArrowUpRight size={16} /></button>
           </div>
-          <div className="hero-graphic"><div className="hero-ring ring-a" /><div className="hero-ring ring-b" /><div className="hero-ring ring-c" /><div className="hero-center"><span>{progressPct}%</span><small>yearly progress</small></div><div className="hero-spark spark-a" /><div className="hero-spark spark-b" /></div>
-          <div className="hero-foot"><span><span className="pulse-dot" /> {entries.length === 0 ? "Workspace is fresh" : `${entries.length} ${entries.length === 1 ? "item" : "items"} tracked`}</span><span>Start with one small thing</span></div>
+          <div className="hero-graphic"><div className="hero-ring ring-a" /><div className="hero-ring ring-b" /><div className="hero-ring ring-c" /><div className="hero-center"><span>{overallProgress}%</span><small>yearly progress</small></div><div className="hero-spark spark-a" /><div className="hero-spark spark-b" /></div>
+          <div className="hero-foot"><span><span className="pulse-dot" /> {data.businesses.length} ventures · {totalGoals} personal goals</span><span>Start with one small thing</span></div>
         </section>
         <div className="section-heading"><div><p className="eyebrow">The overview</p><h2>Start with the big picture</h2></div><button className="link-button" onClick={() => nav("Annual report")}>View annual report <ArrowUpRight size={15} /></button></div>
         <div className="metric-grid">
-          <div className="metric-card featured">
-            <div className="metric-label"><span className="metric-icon green"><Target size={15} /></span>Yearly progress</div>
-            <strong>{progressPct}<span>%</span></strong>
-            <div className="metric-progress"><i style={{ width: `${progressPct}%` }} /></div>
-            <small>{entries.length === 0 ? "Nothing tracked yet" : `${completedCount} of ${entries.length} completed`} <span>·</span> 2027</small>
-          </div>
-          <div className="metric-card">
-            <div className="metric-label"><span className="metric-icon"><CircleDollarSign size={15} /></span>Financial goals</div>
-            <strong>{financialEntries.length}</strong>
-            <small>{financialEntries.length === 0 ? "Ready when you are" : `${financialEntries.filter(e => e.completed).length} completed`}</small>
-            <button className="card-arrow" onClick={() => nav("Finances")}><ArrowUpRight size={15} /></button>
-          </div>
-          <div className="metric-card">
-            <div className="metric-label"><span className="metric-icon"><UserRound size={15} /></span>Personal goals</div>
-            <strong>{personalEntries.length}</strong>
-            <small>{personalEntries.length === 0 ? "Your ambitions, collected" : `${personalEntries.filter(e => e.completed).length} completed`}</small>
-            <button className="card-arrow" onClick={() => nav("Personal goals")}><ArrowUpRight size={15} /></button>
-          </div>
-          <div className="metric-card">
-            <div className="metric-label"><span className="metric-icon"><Check size={15} /></span>Completed</div>
-            <strong>{completedCount}</strong>
-            <small>Small wins count too</small>
-            <button className="card-arrow" onClick={() => nav("Annual report")}><ArrowUpRight size={15} /></button>
-          </div>
+          <div className="metric-card featured"><div className="metric-label"><span className="metric-icon green"><Target size={15} /></span>Yearly progress</div><strong>{overallProgress}<span>%</span></strong><div className="metric-progress"><i style={{ width: `${overallProgress}%` }} /></div><small>{completedGoals} of {totalGoals} goals completed <span>·</span> 2027</small></div>
+          <div className="metric-card"><div className="metric-label"><span className="metric-icon"><CircleDollarSign size={15} /></span>Businesses</div><strong>{data.businesses.length}</strong><small>Net: {formatMoney(master.totalNetProfit)}</small><button className="card-arrow" onClick={() => nav("Finances")}><ArrowUpRight size={15} /></button></div>
+          <div className="metric-card"><div className="metric-label"><span className="metric-icon"><UserRound size={15} /></span>Personal goals</div><strong>{totalGoals}</strong><small>{data.personalGoals.filter(g => g.ongoing).length} ongoing · {data.personalGoals.filter(g => g.monthIndex === null && !g.ongoing).length} TBD</small><button className="card-arrow" onClick={() => nav("Personal goals")}><ArrowUpRight size={15} /></button></div>
+          <div className="metric-card"><div className="metric-label"><span className="metric-icon"><Check size={15} /></span>Completed</div><strong>{completedGoals}</strong><small>Small wins count too</small><button className="card-arrow" onClick={() => nav("Annual report")}><ArrowUpRight size={15} /></button></div>
         </div>
-        <div className="section-heading month-heading"><div><p className="eyebrow">Your year at a glance</p><h2>{monthNames[activeMonth]} is yours to shape.</h2></div><div className="month-controls"><button className="round-button" onClick={() => setActiveMonth(Math.max(0, activeMonth - 1))} disabled={activeMonth === 0}>‹</button><button className="round-button" onClick={() => setActiveMonth(Math.min(11, activeMonth + 1))} disabled={activeMonth === 11}>›</button></div></div>
-        <div className="month-strip">{months.map((month, index) => <button key={month} className={`month-tab ${index === activeMonth ? "selected" : ""}`} onClick={() => setActiveMonth(index)}><span>{month}</span><i /></button>)}</div>
+        <div className="section-heading month-heading"><div><p className="eyebrow">Your year at a glance</p><h2>{MONTHS_FULL[activeMonth]} is yours to shape.</h2></div><div className="month-controls"><button className="round-button" onClick={() => setActiveMonth(Math.max(0, activeMonth - 1))} disabled={activeMonth === 0}>‹</button><button className="round-button" onClick={() => setActiveMonth(Math.min(11, activeMonth + 1))} disabled={activeMonth === 11}>›</button></div></div>
+        <div className="month-strip">{MONTHS_SHORT.map((month, index) => <button key={month} className={`month-tab ${index === activeMonth ? "selected" : ""}`} onClick={() => setActiveMonth(index)}><span>{month}</span><i /></button>)}</div>
         <div className="modules-grid">
-          <ModuleCard
-            type="Financial goals"
-            icon={WalletCards}
-            title="Grow with intention"
-            text="Your financial plans, savings targets, and business ideas will live here."
-            action="Add a financial goal"
-            items={monthFinancial}
-            onAdd={() => setModalState({ kind: "financial" })}
-            onOpenSection={() => nav("Finances")}
-            onToggle={handleToggleEntry}
-            onDelete={handleDeleteEntry}
-          />
-          <ModuleCard
-            type="Personal goals"
-            icon={Sparkles}
-            title="Make it meaningful"
-            text="Capture the ambitions and milestones that will make 2027 yours."
-            action="Add a personal goal"
-            items={monthPersonal}
-            onAdd={() => setModalState({ kind: "personal" })}
-            onOpenSection={() => nav("Personal goals")}
-            onToggle={handleToggleEntry}
-            onDelete={handleDeleteEntry}
-          />
+          <section className="module-card">
+            <div className="module-head"><div className="module-icon"><WalletCards size={18} /></div><div><p className="eyebrow">Financial portfolio</p><h3>Grow with intention</h3></div><button className="icon-button" onClick={() => nav("Finances")}><ArrowUpRight size={17} /></button></div>
+            <div className="module-filled">
+              <div className="entry-list">
+                {data.businesses.map(b => (
+                  <div key={b.id} className="entry-row" onClick={() => nav("Finances")} style={{ cursor: "pointer" }}>
+                    <div className="entry-meta"><strong>{b.name}</strong><small>{b.subtitle} · {b.status}</small></div>
+                    <ChevronRight size={14} color="var(--muted)" />
+                  </div>
+                ))}
+              </div>
+              <div className="module-filled-foot">
+                <button className="outline-button" onClick={() => nav("Finances")}><Plus size={14} /> Open Finances</button>
+              </div>
+            </div>
+          </section>
+          <section className="module-card">
+            <div className="module-head"><div className="module-icon"><Sparkles size={18} /></div><div><p className="eyebrow">Personal goals · {MONTHS_SHORT[activeMonth]}</p><h3>Make it meaningful</h3></div><button className="icon-button" onClick={() => nav("Personal goals")}><ArrowUpRight size={17} /></button></div>
+            <div className="module-filled">
+              <div className="entry-list">
+                {monthGoals.slice(0, 4).map(g => (
+                  <div key={g.id} className={`entry-row ${g.status === "Completed" ? "done" : ""}`}>
+                    <button className={`entry-check ${g.status === "Completed" ? "checked" : ""}`} onClick={() => handleToggleGoalComplete(g.id)}>
+                      {g.status === "Completed" && <Check size={12} />}
+                    </button>
+                    <div className="entry-meta" onClick={() => setEditingGoal(g)} style={{ cursor: "pointer" }}>
+                      <strong>{g.title}</strong>
+                      <small>{g.category} · {g.status}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="module-filled-foot">
+                <button className="outline-button" onClick={() => setEditingGoal(null)}><Plus size={14} /> Add a personal goal</button>
+                <button className="link-button" onClick={() => nav("Personal goals")}>View all ({totalGoals})</button>
+              </div>
+            </div>
+          </section>
         </div>
         <div className="lower-grid">
           <section className="activity-card">
             <div className="card-heading"><div><p className="eyebrow">Momentum</p><h3>Recent activity</h3></div><button className="icon-button" onClick={() => nav("Annual report")}><ArrowUpRight size={16} /></button></div>
-            {activity.length === 0 ? (
-              <div className="activity-empty"><Leaf size={19} /><span>Your story starts here. Every action will appear in this timeline.</span></div>
-            ) : (
-              <div className="activity-list">
-                {activity.slice(0, 4).map(item => (
-                  <div className="activity-row" key={item.id}>
-                    <span className="activity-dot" />
-                    <div><strong>{item.label}</strong><small>{formatRelativeTime(item.createdAt)}</small></div>
-                  </div>
-                ))}
-              </div>
-            )}
+            {data.activity.length === 0 ? <div className="activity-empty"><Leaf size={19} /><span>Your story starts here. Every action will appear in this timeline.</span></div> : <div className="activity-list">{data.activity.slice(0, 4).map(item => <div className="activity-row" key={item.id}><span className="activity-dot" /><div><strong>{item.label}</strong><small>{formatRelativeTime(item.createdAt)}</small></div></div>)}</div>}
           </section>
           <section className="activity-card reminder-card">
             <div className="card-heading"><div><p className="eyebrow">Stay close to what matters</p><h3>Upcoming reminders</h3></div><button className="icon-button" onClick={() => nav("Reminders")}><ArrowUpRight size={16} /></button></div>
-            {reminderEntries.length === 0 ? (
-              <div className="reminder-empty">
-                <div className="reminder-icon"><Bell size={18} /></div>
-                <div><strong>No reminders yet</strong><span>Add deadlines and gentle nudges when you’re ready.</span></div>
-                <button onClick={() => setModalState({ kind: "reminder" })} aria-label="Add reminder"><Plus size={16} /></button>
-              </div>
+            {data.reminders.length === 0 ? (
+              <div className="reminder-empty"><div className="reminder-icon"><Bell size={18} /></div><div><strong>No reminders yet</strong><span>Add deadlines and gentle nudges when you’re ready.</span></div><button onClick={() => nav("Reminders")}><Plus size={16} /></button></div>
             ) : (
               <div className="module-filled">
-                <EntryList items={reminderEntries.slice(0, 3)} onToggle={handleToggleEntry} onDelete={handleDeleteEntry} />
-                <div className="module-filled-foot">
-                  <button className="outline-button" onClick={() => setModalState({ kind: "reminder" })}><Plus size={14} /> Add reminder</button>
+                <div className="entry-list">
+                  {data.reminders.slice(0, 3).map(r => (
+                    <div key={r.id} className={`entry-row ${r.completed ? "done" : ""}`}>
+                      <div className="entry-meta"><strong>{r.title}</strong><small>{r.date}</small></div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -791,18 +594,17 @@ function Home() {
         </>}
       </div>
     </main>
-    {modalState && (
-      <EntryModal
-        kind={modalState.kind}
-        initialCategory={modalState.category}
-        initialMonth={activeMonth}
-        onClose={() => setModalState(null)}
-        onSave={handleAddEntry}
+    {editingGoal !== undefined && (
+      <GoalEditorModal
+        goal={editingGoal}
+        onClose={() => setEditingGoal(undefined)}
+        onSave={g => { handleSaveGoal(g); setEditingGoal(undefined); }}
+        onDelete={handleDeleteGoal}
       />
     )}
     {searchOpen && (
       <SearchModal
-        entries={entries}
+        data={data}
         onClose={() => setSearchOpen(false)}
         onNavigate={(targetNav, monthIdx) => nav(targetNav, monthIdx)}
       />
