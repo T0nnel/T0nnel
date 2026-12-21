@@ -13,6 +13,25 @@ export interface ActionStep {
   done: boolean;
 }
 
+export interface GoalCostResearch {
+  lowEstimate: number;
+  averageEstimate: number;
+  highEstimate: number;
+  transportEstimate: number;
+  currency: string;
+  locationFocus: string;
+  summary: string;
+  sources: { label: string; url: string }[];
+  researchedAt: string;
+  isLiveResearch: boolean;
+  isEstimated: true;
+  safetyNote?: string;
+  phoneModel?: string;
+  phoneFault?: string;
+  acceptedBudget?: number;
+  actualCost?: number;
+}
+
 export interface PersonalGoal {
   id: string;
   title: string;
@@ -34,6 +53,7 @@ export interface PersonalGoal {
   repairEstimate?: string;
   repairActualCost?: string;
   repairStatus?: string;
+  costResearch?: GoalCostResearch;
   createdAt: string;
 }
 
@@ -214,6 +234,36 @@ export interface ActivityItem {
   createdAt: string;
 }
 
+export interface MonthlyAllocationItem {
+  id: string;
+  category: string;
+  amount: number;
+  kind: "essential" | "reserved" | "spending";
+}
+
+export interface EmploymentIncome {
+  id: string;
+  employer: string;
+  netSalary: number;
+  frequency: "Monthly";
+  currency: string;
+  startMonth: number; // 0 = Jan 2027
+}
+
+export interface AiSettings {
+  authorized: boolean;
+  apiKey?: string;
+  apiBaseUrl?: string;
+  model?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+}
+
 export interface TonnelData {
   personalGoals: PersonalGoal[];
   habits: HabitItem[];
@@ -228,6 +278,10 @@ export interface TonnelData {
   savingsGoals: SavingsGoal[];
   reminders: ReminderItem[];
   activity: ActivityItem[];
+  employment: EmploymentIncome;
+  monthlyAllocations: Record<number, MonthlyAllocationItem[]>;
+  aiSettings: AiSettings;
+  aiChat: ChatMessage[];
 }
 
 const STORAGE_KEY = "tonnel-2027-command-centre-v1";
@@ -506,6 +560,23 @@ const INITIAL_BUSINESSES: BusinessProfile[] = [
   },
 ];
 
+export const DEFAULT_MONTHLY_ALLOCATIONS: MonthlyAllocationItem[] = [
+  { id: "alloc-rent", category: "Rent", amount: 10700, kind: "essential" },
+  { id: "alloc-elec", category: "Electricity", amount: 2000, kind: "essential" },
+  { id: "alloc-wifi", category: "Wi-Fi", amount: 3000, kind: "essential" },
+  { id: "alloc-save", category: "Savings", amount: 5000, kind: "reserved" },
+  { id: "alloc-spend", category: "Personal spending", amount: 2500, kind: "spending" },
+  { id: "alloc-emerg", category: "Emergency reserve", amount: 1800, kind: "reserved" },
+];
+
+export function createDefaultAllocationsMap(): Record<number, MonthlyAllocationItem[]> {
+  const map: Record<number, MonthlyAllocationItem[]> = {};
+  for (let i = 0; i < 12; i++) {
+    map[i] = DEFAULT_MONTHLY_ALLOCATIONS.map(item => ({ ...item }));
+  }
+  return map;
+}
+
 export function createInitialData(): TonnelData {
   return {
     personalGoals: INITIAL_PERSONAL_GOALS,
@@ -526,6 +597,19 @@ export function createInitialData(): TonnelData {
     savingsGoals: [],
     reminders: [],
     activity: [],
+    employment: {
+      id: "directed-salary",
+      employer: "DirectEd",
+      netSalary: 25000,
+      frequency: "Monthly",
+      currency: "KES",
+      startMonth: 0,
+    },
+    monthlyAllocations: createDefaultAllocationsMap(),
+    aiSettings: {
+      authorized: true,
+    },
+    aiChat: [],
   };
 }
 
@@ -541,6 +625,10 @@ export function loadTonnelData(): TonnelData {
       personalGoals: Array.isArray(parsed.personalGoals) && parsed.personalGoals.length > 0 ? parsed.personalGoals : base.personalGoals,
       businesses: Array.isArray(parsed.businesses) && parsed.businesses.length > 0 ? parsed.businesses : base.businesses,
       reflections: Array.isArray(parsed.reflections) && parsed.reflections.length === 12 ? parsed.reflections : base.reflections,
+      employment: parsed.employment ?? base.employment,
+      monthlyAllocations: parsed.monthlyAllocations ?? base.monthlyAllocations,
+      aiSettings: parsed.aiSettings ?? base.aiSettings,
+      aiChat: Array.isArray(parsed.aiChat) ? parsed.aiChat : [],
     };
   } catch {
     return base;
@@ -569,6 +657,32 @@ export function formatMoney(amount: number, currency = "KES"): string {
   const sign = amount < 0 ? "-" : "";
   const abs = Math.abs(amount);
   return `${sign}${currency} ${abs.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+export interface MonthAllocationSummary {
+  salary: number;
+  essentialBills: number;
+  reservedFunds: number; // Savings + Emergency (not ordinary expenses)
+  personalSpendingBudget: number;
+  totalAllocated: number;
+  unallocatedSalary: number;
+}
+
+export function computeMonthAllocationSummary(data: TonnelData, monthIndex: number): MonthAllocationSummary {
+  const salary = monthIndex >= (data.employment?.startMonth ?? 0) ? (data.employment?.netSalary ?? 0) : 0;
+  const items = data.monthlyAllocations?.[monthIndex] ?? DEFAULT_MONTHLY_ALLOCATIONS;
+  const essentialBills = items.filter(i => i.kind === "essential").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const reservedFunds = items.filter(i => i.kind === "reserved").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const personalSpendingBudget = items.filter(i => i.kind === "spending").reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const totalAllocated = essentialBills + reservedFunds + personalSpendingBudget;
+  return {
+    salary,
+    essentialBills,
+    reservedFunds,
+    personalSpendingBudget,
+    totalAllocated,
+    unallocatedSalary: salary - totalAllocated,
+  };
 }
 
 export interface MasterFinancialSummary {

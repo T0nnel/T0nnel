@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  type GoalCostResearch,
   type GoalPriority,
   type GoalStatus,
   type HabitItem,
@@ -20,6 +21,7 @@ import {
   type PersonalGoal,
   createId,
 } from "@/lib/tonnelStore";
+import { researchGoalCost } from "@/lib/tonnelAdvisor";
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -299,6 +301,151 @@ export function GoalEditorModal({
   );
 }
 
+export function GoalCostResearchModal({
+  goal,
+  onClose,
+  onSaveResearch,
+  onAddToFinancialPlan,
+}: {
+  goal: PersonalGoal;
+  onClose: () => void;
+  onSaveResearch: (goalId: string, research: GoalCostResearch) => void;
+  onAddToFinancialPlan: (goal: PersonalGoal, amount: number) => void;
+}) {
+  const isPhone = goal.title.toLowerCase().includes("phone");
+  const [phoneModel, setPhoneModel] = useState(goal.costResearch?.phoneModel ?? "");
+  const [phoneFault, setPhoneFault] = useState(goal.costResearch?.phoneFault ?? "");
+  const [loading, setLoading] = useState(false);
+  const [research, setResearch] = useState<GoalCostResearch | undefined>(goal.costResearch);
+  const [budgetDraft, setBudgetDraft] = useState<string>(
+    String(goal.costResearch?.acceptedBudget ?? goal.costResearch?.averageEstimate ?? "")
+  );
+  const [actualDraft, setActualDraft] = useState<string>(
+    goal.costResearch?.actualCost !== undefined ? String(goal.costResearch.actualCost) : ""
+  );
+
+  const runResearch = async () => {
+    if (isPhone && (!phoneModel.trim() || !phoneFault.trim())) {
+      toast.error("Please enter the phone model and fault first.");
+      return;
+    }
+    setLoading(true);
+    const res = await researchGoalCost(goal, { phoneModel: phoneModel.trim(), phoneFault: phoneFault.trim() });
+    setResearch(res);
+    setBudgetDraft(String(res.averageEstimate));
+    onSaveResearch(goal.id, res);
+    setLoading(false);
+  };
+
+  const accepted = Number(budgetDraft) || 0;
+  const actual = Number(actualDraft);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card modal-wide" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="modal-head">
+          <div>
+            <p className="eyebrow">Goal Cost Research · Kenya</p>
+            <h3>{goal.title}</h3>
+          </div>
+          <button className="icon-button" onClick={onClose}><X size={16} /></button>
+        </div>
+
+        {isPhone && (
+          <div className="modal-row" style={{ marginBottom: 12 }}>
+            <div>
+              <label className="field-label">Phone model</label>
+              <input className="modal-input" value={phoneModel} onChange={e => setPhoneModel(e.target.value)} placeholder="e.g., Samsung A54 / iPhone 12" />
+            </div>
+            <div>
+              <label className="field-label">Fault / Issue</label>
+              <input className="modal-input" value={phoneFault} onChange={e => setPhoneFault(e.target.value)} placeholder="e.g., Cracked screen / Battery" />
+            </div>
+          </div>
+        )}
+
+        <button className="primary-button full" onClick={runResearch} disabled={loading}>
+          <Sparkles size={15} /> {loading ? "Researching Kenya prices..." : research ? "Re-run Cost Research" : "Run Cost Research"}
+        </button>
+
+        {research && (
+          <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="calc-result">
+              <span>Low: <strong>KSh {research.lowEstimate.toLocaleString()}</strong></span>
+              <span>Average: <strong>KSh {research.averageEstimate.toLocaleString()}</strong></span>
+              <span>High: <strong>KSh {research.highEstimate.toLocaleString()}</strong></span>
+              <span>Transport: <strong>~KSh {research.transportEstimate.toLocaleString()}</strong></span>
+            </div>
+            <p className="goal-desc">{research.summary}</p>
+            <p className="goal-desc">
+              <strong>Status:</strong>{" "}
+              {research.isLiveResearch
+                ? "Live web research included (estimates only, not confirmed quotations)."
+                : "Offline / cached Kenya (Nairobi & Embu) reference estimate — verify current local prices before committing."}
+              {" · "}Researched {new Date(research.researchedAt).toLocaleDateString()}
+            </p>
+            {research.safetyNote && (
+              <p className="goal-desc" style={{ color: "var(--clay)" }}>
+                <strong>Safety & Eligibility:</strong> {research.safetyNote}
+              </p>
+            )}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {research.sources.map(s => (
+                <a key={s.label} href={s.url} target="_blank" rel="noreferrer" className="outline-button" style={{ textDecoration: "none" }}>
+                  {s.label}
+                </a>
+              ))}
+            </div>
+
+            <div className="modal-row" style={{ marginTop: 6 }}>
+              <div>
+                <label className="field-label">Accepted / Edited Budget (KES)</label>
+                <input type="number" className="modal-input" value={budgetDraft} onChange={e => setBudgetDraft(e.target.value)} />
+              </div>
+              <div>
+                <label className="field-label">Actual Cost Spent (KES)</label>
+                <input type="number" className="modal-input" value={actualDraft} onChange={e => setActualDraft(e.target.value)} placeholder="Optional" />
+              </div>
+            </div>
+
+            {Number.isFinite(actual) && actualDraft !== "" && accepted > 0 && (
+              <p className="goal-desc">
+                <strong>Estimated vs. Actual:</strong> Estimated KSh {accepted.toLocaleString()} vs Actual KSh {actual.toLocaleString()} (
+                {actual <= accepted ? `Saved KSh ${(accepted - actual).toLocaleString()}` : `Over by KSh ${(actual - accepted).toLocaleString()}`})
+              </p>
+            )}
+
+            <div className="modal-actions">
+              <button
+                className="outline-button"
+                onClick={() => {
+                  onSaveResearch(goal.id, {
+                    ...research,
+                    acceptedBudget: accepted || research.averageEstimate,
+                    actualCost: actualDraft !== "" ? actual : undefined,
+                  });
+                  toast.success("Estimated budget saved to goal.");
+                }}
+              >
+                <Check size={14} /> Accept Budget
+              </button>
+              <button
+                className="primary-button"
+                onClick={() => {
+                  const amt = actualDraft !== "" && actual > 0 ? actual : accepted || research.averageEstimate;
+                  onAddToFinancialPlan(goal, amt);
+                }}
+              >
+                Add to Monthly Plan
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PersonalGoalsView({
   goals,
   habits,
@@ -312,6 +459,7 @@ export function PersonalGoalsView({
   onToggleHabitToday,
   onDeleteHabit,
   onSaveReflection,
+  onAddGoalCostToPlan,
 }: {
   goals: PersonalGoal[];
   habits: HabitItem[];
@@ -325,10 +473,12 @@ export function PersonalGoalsView({
   onToggleHabitToday: (id: string) => void;
   onDeleteHabit: (id: string) => void;
   onSaveReflection: (monthIndex: number, personalNotes: string) => void;
+  onAddGoalCostToPlan: (goal: PersonalGoal, amount: number) => void;
 }) {
   const [tab, setTab] = useState<"goals" | "habits" | "reflection">("goals");
   const [monthFilter, setMonthFilter] = useState<string>("all");
   const [editingGoal, setEditingGoal] = useState<PersonalGoal | null | undefined>(undefined);
+  const [researchGoal, setResearchGoal] = useState<PersonalGoal | null>(null);
   const [habitTitle, setHabitTitle] = useState("");
   const [habitFreq, setHabitFreq] = useState<"Daily" | "Weekly">("Daily");
 
@@ -457,7 +607,10 @@ export function PersonalGoalsView({
                   </div>
                   <div className="goal-card-foot">
                     <small>{goal.status === "Completed" ? 100 : goal.progress}% · {goal.priority} priority</small>
-                    <button className="link-button" onClick={() => setEditingGoal(goal)}>Edit / Details</button>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <button className="outline-button" onClick={() => setResearchGoal(goal)}>RESEARCH GOAL COST</button>
+                      <button className="link-button" onClick={() => setEditingGoal(goal)}>Edit</button>
+                    </div>
                   </div>
                 </article>
               );
@@ -565,6 +718,21 @@ export function PersonalGoalsView({
             setEditingGoal(undefined);
           }}
           onDelete={onDeleteGoal}
+        />
+      )}
+
+      {researchGoal && (
+        <GoalCostResearchModal
+          goal={researchGoal}
+          onClose={() => setResearchGoal(null)}
+          onSaveResearch={(goalId, costResearch) => {
+            const target = goals.find(g => g.id === goalId);
+            if (target) onSaveGoal({ ...target, costResearch });
+          }}
+          onAddToFinancialPlan={(goal, amount) => {
+            onAddGoalCostToPlan(goal, amount);
+            setResearchGoal(null);
+          }}
         />
       )}
     </div>

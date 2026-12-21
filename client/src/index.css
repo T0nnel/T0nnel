@@ -77,3 +77,15 @@
 .tonnel-table{width:100%;border-collapse:collapse;font-size:12px}
 .tonnel-table th,.tonnel-table td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .tonnel-table th{font-family:'DM Mono',monospace;font-size:10px;text-transform:uppercase;color:var(--muted)}
+
+.selected-auth{border-color:var(--emerald);background:var(--emerald-pale);color:var(--emerald-dark)}
+.ai-chat-feed{display:flex;flex-direction:column;gap:10px;margin-top:14px;max-height:380px;overflow-y:auto;padding-right:4px}
+.ai-bubble{padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bone)}
+.ai-bubble.user{background:var(--emerald-pale);border-color:#c9e8da;align-self:flex-end;max-width:88%}
+.ai-bubble.assistant{align-self:flex-start;max-width:95%}
+.ai-bubble-body{font-size:12px;line-height:1.55;white-space:pre-line}
+.ai-report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:16px}
+.ai-report-block{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bone)}
+.ai-report-block h4{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--emerald-dark)}
+.ai-report-block p,.ai-report-block li{font-size:12px;line-height:1.5;color:var(--ink-soft);margin:0}
+.ai-report-block ul{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px}

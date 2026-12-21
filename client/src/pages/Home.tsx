@@ -5,6 +5,7 @@ import { StatusBar, Style } from "@capacitor/status-bar";
 import {
   ArrowUpRight,
   Bell,
+  Bot,
   CalendarDays,
   Check,
   ChevronRight,
@@ -44,6 +45,7 @@ import {
 import { GoalEditorModal, PersonalGoalsView } from "@/components/PersonalGoalsView";
 import { FinancesView } from "@/components/FinancesView";
 import { AnnualReportView, MonthlyPlanView } from "@/components/AnnualAndMonthlyView";
+import { AiAdvisorView } from "@/components/AiAdvisorView";
 
 const DEFAULT_PIN = "2016";
 
@@ -135,7 +137,7 @@ function SearchModal({
 }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
-  const sections = ["Home", "Finances", "Personal goals", "Monthly plan", "Annual report", "Reminders", "Settings"];
+  const sections = ["Home", "Finances", "Personal goals", "Monthly plan", "Annual report", "AI Advisor", "Reminders", "Settings"];
   const matchingSections = sections.filter(s => !q || s.toLowerCase().includes(q));
   const matchingGoals = data.personalGoals.filter(g => !q || g.title.toLowerCase().includes(q) || g.category.toLowerCase().includes(q)).slice(0, 5);
   const matchingBiz = data.businesses.filter(b => !q || b.name.toLowerCase().includes(q) || b.subtitle.toLowerCase().includes(q));
@@ -393,7 +395,7 @@ function Home() {
       <div className="sidebar-top"><div className="brand-lockup"><BrandMark /><div><strong>TONNEL</strong><span>2027</span></div></div><button className="close-menu" onClick={() => setMenuOpen(false)}><X size={18} /></button></div>
       <div className="workspace-switcher"><div className="workspace-avatar">T</div><div><span>Personal workspace</span><strong>Tonnel Mbugua</strong></div><ChevronRight size={15} /></div>
       <nav className="nav-section"><p className="nav-label">Workspace</p><NavItem icon={Grid2X2} label="Home" active={activeNav === "Home"} onClick={() => nav("Home")} /><NavItem icon={WalletCards} label="Finances" active={activeNav === "Finances"} onClick={() => nav("Finances")} /><NavItem icon={Target} label="Personal goals" active={activeNav === "Personal goals"} onClick={() => nav("Personal goals")} /><NavItem icon={CalendarDays} label="Monthly plan" active={activeNav === "Monthly plan"} onClick={() => nav("Monthly plan")} /></nav>
-      <nav className="nav-section second"><p className="nav-label">Insights</p><NavItem icon={TrendingUp} label="Annual report" active={activeNav === "Annual report"} onClick={() => nav("Annual report")} /><NavItem icon={Bell} label="Reminders" active={activeNav === "Reminders"} onClick={() => nav("Reminders")} /></nav>
+      <nav className="nav-section second"><p className="nav-label">Insights</p><NavItem icon={TrendingUp} label="Annual report" active={activeNav === "Annual report"} onClick={() => nav("Annual report")} /><NavItem icon={Bot} label="AI Advisor" active={activeNav === "AI Advisor"} onClick={() => nav("AI Advisor")} /><NavItem icon={Bell} label="Reminders" active={activeNav === "Reminders"} onClick={() => nav("Reminders")} /></nav>
       <div className="sidebar-bottom"><button className="nav-item" onClick={() => setDark(!dark)}>{dark ? <Sun size={18} /> : <Moon size={18} />}<span>{dark ? "Light mode" : "Dark mode"}</span></button><button className="nav-item" onClick={() => nav("Settings")}><Settings2 size={18} /><span>Settings</span></button><div className="sidebar-profile"><div className="profile-avatar">TM</div><div><strong>Tonnel</strong><span>Private workspace</span></div><button onClick={() => setUnlocked(false)} title="Lock workspace"><LockKeyhole size={15} /></button></div></div>
     </aside>
     <div className="mobile-backdrop" onClick={() => setMenuOpen(false)} />
@@ -443,9 +445,36 @@ function Home() {
                 reflections: prev.reflections.map(r => (r.monthIndex === monthIndex ? { ...r, personalNotes } : r)),
               }));
             }}
+            onAddGoalCostToPlan={(goal, amount) => {
+              const m = goal.monthIndex ?? activeMonth;
+              const mm = String(m + 1).padStart(2, "0");
+              setData(prev => ({
+                ...prev,
+                transactions: [
+                  {
+                    id: createId(),
+                    title: `${goal.title} (Goal Budget)`,
+                    type: "Expenses",
+                    amount,
+                    currency: "KES",
+                    date: `2027-${mm}-15`,
+                    businessId: "personal",
+                    category: goal.category,
+                    paymentMethod: "Personal spending",
+                    description: "Added from Goal Cost Research",
+                    notes: goal.notes,
+                  },
+                  ...prev.transactions,
+                ],
+              }));
+              logActivity(`Added ${goal.title} budget (KSh ${amount.toLocaleString()}) to ${MONTHS_FULL[m]}`);
+              toast.success(`Added to ${MONTHS_FULL[m]} financial plan.`);
+            }}
           />
         ) : activeNav === "Finances" ? (
           <FinancesView data={data} onUpdateData={setData} onLogActivity={logActivity} />
+        ) : activeNav === "AI Advisor" ? (
+          <AiAdvisorView data={data} activeMonth={activeMonth} onSelectMonth={setActiveMonth} onUpdateData={setData} />
         ) : activeNav === "Monthly plan" ? (
           <MonthlyPlanView
             data={data}

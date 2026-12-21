@@ -26,6 +26,7 @@ import {
   type TradeEntry,
   type TransactionType,
   computeMasterSummary,
+  computeMonthAllocationSummary,
   createId,
   formatMoney,
 } from "@/lib/tonnelStore";
@@ -303,6 +304,7 @@ export function FinancesView({
   const [activeBizId, setActiveBizId] = useState<string>("aureon");
   const [showTxModal, setShowTxModal] = useState(false);
   const [filterMonth, setFilterMonth] = useState<string>("all");
+  const [allocMonth, setAllocMonth] = useState<number>(0);
   const [filterBiz, setFilterBiz] = useState<string>("all");
   const [filterCurrency, setFilterCurrency] = useState<string>("all");
 
@@ -458,6 +460,61 @@ export function FinancesView({
             <div className="metric-card"><div className="metric-label">Capital invested</div><strong style={{ fontSize: 22 }}>{formatMoney(master.totalCapitalInvested)}</strong></div>
             <div className="metric-card"><div className="metric-label">Withdrawals</div><strong style={{ fontSize: 22 }}>{formatMoney(master.totalWithdrawals)}</strong></div>
             <div className="metric-card"><div className="metric-label">Transactions</div><strong style={{ fontSize: 22 }}>{filteredTx.length}</strong></div>
+          </div>
+
+          <div className="section-list-card" style={{ marginTop: 16 }}>
+            <div className="card-heading">
+              <div>
+                <p className="eyebrow">Recurring Employment Income · {data.employment.employer}</p>
+                <h3>DirectEd Monthly Salary & Allocations ({MONTHS_FULL[allocMonth]} 2027)</h3>
+              </div>
+              <select className="modal-input" style={{ maxWidth: 150 }} value={allocMonth} onChange={e => setAllocMonth(Number(e.target.value))}>
+                {MONTHS_FULL.map((m, i) => <option key={m} value={i}>{m}</option>)}
+              </select>
+            </div>
+            <p className="page-subtitle" style={{ marginTop: 6 }}>
+              Net salary: <strong>{formatMoney(data.employment.netSalary, data.employment.currency)}/mo</strong> (after deductions). Savings & Emergency Reserve are tracked as <strong>reserved funds</strong>, not ordinary expenses.
+            </p>
+            {(() => {
+              const items = data.monthlyAllocations[allocMonth] ?? [];
+              const summary = computeMonthAllocationSummary(data, allocMonth);
+              return (
+                <>
+                  <div className="calc-grid" style={{ marginTop: 12 }}>
+                    {items.map(item => (
+                      <div key={item.id}>
+                        <label className="field-label">
+                          {item.category} ({item.kind === "reserved" ? "Reserved" : item.kind === "essential" ? "Bill" : "Spending"})
+                        </label>
+                        <input
+                          type="number"
+                          className="modal-input"
+                          value={item.amount}
+                          onChange={e => {
+                            const val = Number(e.target.value) || 0;
+                            onUpdateData(prev => ({
+                              ...prev,
+                              monthlyAllocations: {
+                                ...prev.monthlyAllocations,
+                                [allocMonth]: (prev.monthlyAllocations[allocMonth] ?? []).map(a =>
+                                  a.id === item.id ? { ...a, amount: val } : a
+                                ),
+                              },
+                            }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="calc-result" style={{ marginTop: 12 }}>
+                    <span>Essential bills: <strong>{formatMoney(summary.essentialBills)}</strong></span>
+                    <span>Reserved (Savings + Emergency): <strong>{formatMoney(summary.reservedFunds)}</strong></span>
+                    <span>Personal spending: <strong>{formatMoney(summary.personalSpendingBudget)}</strong></span>
+                    <span>Total allocated: <strong>{formatMoney(summary.totalAllocated)} / {formatMoney(summary.salary)}</strong></span>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </>
       )}
