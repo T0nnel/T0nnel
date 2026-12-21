@@ -27,6 +27,7 @@ import { toast } from "sonner";
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DEFAULT_PIN = "2016";
 
 type IconType = typeof Grid2X2;
 
@@ -46,13 +47,22 @@ function LockScreen({ onUnlock }: { onUnlock: () => void }) {
   const [showSetup, setShowSetup] = useState(false);
   const [setupPin, setSetupPin] = useState("");
 
-  useEffect(() => setHasPin(Boolean(localStorage.getItem("tonnel-pin-hash"))), []);
+  useEffect(() => {
+    const customized = localStorage.getItem("tonnel-pin-customized") === "1";
+    const existing = localStorage.getItem("tonnel-pin-hash");
+    if (existing && customized) setHasPin(true);
+    else hashPin(DEFAULT_PIN).then(hash => {
+      localStorage.setItem("tonnel-pin-hash", hash);
+      setHasPin(true);
+    });
+  }, []);
   const submit = async () => {
     if (hasPin) {
       if (await hashPin(pin) === localStorage.getItem("tonnel-pin-hash")) onUnlock();
       else toast.error("That PIN doesn’t match. Try again.");
     } else if (setupPin.length >= 4) {
       localStorage.setItem("tonnel-pin-hash", await hashPin(setupPin));
+      localStorage.setItem("tonnel-pin-customized", "1");
       setHasPin(true);
       setShowSetup(false);
       toast.success("Your private workspace is ready.");
